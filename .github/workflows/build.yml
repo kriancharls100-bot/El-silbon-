@@ -1,0 +1,89 @@
+name: Build El Silbon NeoForge Mod
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source archive
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Set up Gradle fallback
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.8'
+
+      - name: Extract and locate Gradle project
+        id: project
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p source
+          unzip -q elsilbon-2_1_0-source.zip -d source
+          echo "Archive contents (first 160 files):"
+          find source -type f | sort | head -n 160
+
+          settings_file="$(find source -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)"
+          if [[ -n "$settings_file" ]]; then
+            project_dir="$(dirname "$settings_file")"
+          else
+            wrapper_file="$(find source -type f -name gradlew -print -quit)"
+            if [[ -n "$wrapper_file" ]]; then
+              project_dir="$(dirname "$wrapper_file")"
+            else
+              build_file="$(find source -type f \( -name build.gradle -o -name build.gradle.kts \) -print -quit)"
+              if [[ -z "$build_file" ]]; then
+                echo "::error::No Gradle settings/build file or wrapper was found in the source archive."
+                exit 1
+              fi
+              project_dir="$(dirname "$build_file")"
+            fi
+          fi
+
+          project_dir="$(cd "$project_dir" && pwd)"
+          echo "project_dir=$project_dir" >> "$GITHUB_OUTPUT"
+          echo "Located Gradle project at: $project_dir"
+          ls -la "$project_dir"
+
+      - name: Build mod
+        working-directory: ${{ steps.project.outputs.project_dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f ./gradlew ]]; then
+            chmod +x ./gradlew
+            ./gradlew --no-daemon build --stacktrace
+          else
+            gradle --no-daemon build --stacktrace
+          fi
+
+      - name: List produced JARs
+        if: always()
+        shell: bash
+        run: |
+          echo "Build outputs:"
+          find source -type f -path '*/build/libs/*.jar' -print || true
+
+      - name: Upload mod JAR
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: El-Silbon-NeoForge-1.21.1-JAR
+          path: source/**/build/libs/*.jar
+          if-no-files-found: error
+          retention-days: 14
